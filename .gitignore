@@ -1,0 +1,13 @@
+# Personal data never goes to GitHub: profile, jobs, answers, sent records, generated files
+data/
+exports/
+.env
+.env.*
+!.env.example
+node_modules/
+Apply Deck.app/
+.claude/
+.DS_Store
+*.bak
+*.docx
+*.pdf

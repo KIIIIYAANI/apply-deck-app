@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Résumé_GEN</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Special+Elite&family=Libre+Baskerville:ital@0;1&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">Résumé<span>_GEN</span></div>
+    <nav id="nav">
+      <button data-view="notebook" class="on">Notebook</button>
+      <button data-view="ready">Ready to send</button>
+      <button data-view="tailor">Paste a job</button>
+      <button data-view="sweep">Sweep</button>
+      <button data-view="rehearse">Rehearsal</button>
+      <button data-view="profile">Profile</button>
+    </nav>
+    <span id="mode" class="mode"></span>
+  </header>
+
+  <main>
+    <!-- 1. Notebook interview -->
+    <section id="view-notebook" class="view on">
+      <div class="paper notebook">
+        <div class="lines" id="nb-log"></div>
+        <div class="current" id="nb-current">
+          <div class="margin-note" id="nb-margin"></div>
+          <div class="q" id="nb-q">Opening the notebook…</div>
+          <textarea id="nb-answer" class="hand" rows="3" placeholder="Write or hold the mic and talk…"></textarea>
+        </div>
+      </div>
+      <div class="controls">
+        <button class="mic" id="nb-mic" title="Hold to talk"><span class="dot"></span> Hold to talk</button>
+        <button id="nb-next" class="primary">Next question</button>
+        <button id="nb-finish">Finish and build profile</button>
+        <label class="toggle"><input type="checkbox" id="nb-speak" /> Read questions aloud</label>
+      </div>
+      <p class="hint" id="nb-hint"></p>
+    </section>
+
+    <!-- 2. Ready to send -->
+    <section id="view-ready" class="view">
+      <div class="bar">
+        <h2>Ready to send</h2>
+        <label class="toggle">Show <select id="rd-filter">
+          <option value="ready">Ready</option><option value="scored">Scored only</option><option value="sent">Sent</option><option value="skipped">Skipped</option><option value="all">All</option>
+        </select></label>
+      </div>
+      <div id="rd-list" class="cards"></div>
+    </section>
+
+    <!-- 3. Paste a job -->
+    <section id="view-tailor" class="view">
+      <div class="paper typed narrow">
+        <h2>Paste a job</h2>
+        <p>Greenhouse, Lever and Ashby links work best. For anything else, paste the listing text.</p>
+        <input id="tl-url" placeholder="https://job-boards.greenhouse.io/company/jobs/123456" />
+        <textarea id="tl-text" rows="7" placeholder="…or paste the full listing text here"></textarea>
+        <button id="tl-go" class="primary">Tailor my resume</button>
+        <p class="hint" id="tl-hint"></p>
+      </div>
+    </section>
+
+    <!-- 4. Sweep -->
+    <section id="view-sweep" class="view">
+      <div class="paper typed narrow">
+        <h2>Sweep job boards</h2>
+        <p>One source per line. Company boards: <code>greenhouse:slug</code>, <code>lever:slug</code>, <code>ashby:slug</code>, <code>workable:slug</code>, <code>smartrecruiters:slug</code>, <code>recruitee:slug</code> (the slug is the company name in their job-board link). Remote job boards with many companies: <code>himalayas:search words</code>, <code>remotive:customer-service</code>, <code>jobicy:supporting</code>, <code>remoteok:support</code>. Leave empty to search the default remote boards.</p>
+        <textarea id="sw-sources" rows="5" placeholder="greenhouse:airbnb&#10;lever:spotify&#10;ashby:ramp"></textarea>
+        <div class="grid2">
+          <label>Title keywords <input id="sw-keywords" placeholder="analyst, data, operations" /></label>
+          <label>Exclude <input id="sw-exclude" placeholder="senior staff, director, intern" /></label>
+          <label>Locations <input id="sw-locations" placeholder="united states, usa, us-based, remote - us" /></label>
+          <label>Tailor matches at or above <input id="sw-threshold" type="number" value="55" min="0" max="99" /></label>
+        </div>
+        <button id="sw-go" class="primary">Run sweep</button>
+        <p class="hint" id="sw-hint"></p>
+      </div>
+    </section>
+
+    <!-- 5. Rehearsal -->
+    <section id="view-rehearse" class="view">
+      <div class="bar">
+        <h2>Rehearsal</h2>
+        <select id="rh-job"></select>
+        <select id="rh-round"><option>recruiter screen</option><option>hiring manager</option><option>technical</option></select>
+        <button id="rh-start">Start</button>
+      </div>
+      <div class="paper notebook">
+        <div class="lines" id="rh-log"></div>
+        <div class="current">
+          <div class="q" id="rh-q">Pick a job and press Start.</div>
+          <textarea id="rh-answer" class="hand" rows="3" placeholder="Answer out loud with the mic, or type…"></textarea>
+        </div>
+      </div>
+      <div class="controls">
+        <button class="mic" id="rh-mic"><span class="dot"></span> Hold to talk</button>
+        <button id="rh-send" class="primary">Answer</button>
+        <label class="toggle"><input type="checkbox" id="rh-speak" checked /> Interviewer speaks</label>
+      </div>
+      <h3>Story bank</h3>
+      <ul id="rh-stories" class="stories"></ul>
+    </section>
+
+    <!-- 6. Profile -->
+    <section id="view-profile" class="view">
+      <div class="paper typed" id="pf-view"></div>
+      <div class="controls">
+        <button id="pf-edit">Edit as text</button>
+        <button id="pf-save" class="primary" hidden>Save</button>
+      </div>
+      <textarea id="pf-json" rows="24" hidden></textarea>
+    </section>
+  </main>
+
+  <!-- Resume viewer -->
+  <dialog id="doc">
+    <div class="tabs" id="doc-tabs">
+      <button data-tab="resume" class="on">Resume</button>
+      <button data-tab="letter">Cover letter</button>
+      <button data-tab="questions">Questions</button>
+    </div>
+    <div class="doc-wrap">
+      <div class="paper typed resume" id="doc-resume"></div>
+      <aside class="sticky" id="doc-note"></aside>
+    </div>
+    <div class="controls">
+      <button id="doc-copy">Copy</button>
+      <button id="doc-print">Print / save PDF</button>
+      <button id="doc-close" class="primary">Close</button>
+    </div>
+  </dialog>
+
+  <script src="app.js" type="module"></script>
+</body>
+</html>
