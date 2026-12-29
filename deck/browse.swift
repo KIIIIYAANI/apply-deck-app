@@ -13,6 +13,11 @@ extension Card {
              applyUrl: applyUrl, status: status, resume: resume, letter: letter, folder: folder, answers: answers, summary: summary, keywords: keywords, listingUrl: listingUrl,
              industry: industry, payHourly: payHourly, volunteer: volunteer, creative: creative, quick: quick, life: life)
     }
+    func with(id: String, resume: String, letter: String) -> Card {
+        Card(id: id, company: company, title: title, track: track, pay: pay, callback: callback, fit: fit, postedAt: postedAt, postedSource: postedSource, sharedResume: sharedResume,
+             applyUrl: applyUrl, status: status, resume: resume, letter: letter, folder: folder, answers: answers, summary: summary, keywords: keywords, listingUrl: listingUrl,
+             industry: industry, payHourly: payHourly, volunteer: volunteer, creative: creative, quick: quick, life: life)
+    }
     /// A job found while browsing, not one from the deck.
     static func web(url: String, company: String, title: String) -> Card {
         Card(id: "web-" + Browse.hash(url), company: company, title: title, track: Browse.track(title), pay: "", callback: nil, fit: nil, postedAt: nil, postedSource: nil, sharedResume: true,
@@ -53,7 +58,7 @@ enum Browse {
         guard let c = URLComponents(string: s), let host = c.host?.lowercased() else { return s.lowercased() }
         var path = c.path; while path.hasSuffix("/") { path.removeLast() }
         for end in ["/apply", "/application"] where path.hasSuffix(end) { path.removeLast(end.count) }
-        let ids = (c.queryItems ?? []).filter { ["gh_jid", "jobid", "job_id", "jid", "jk", "id", "job"].contains($0.name.lowercased()) }.map { "\($0.name.lowercased())=\($0.value ?? "")" }.sorted().joined(separator: "&")
+        let ids = (c.queryItems ?? []).filter { ["gh_jid", "ashby_jid", "jobid", "job_id", "jid", "jk", "id", "job"].contains($0.name.lowercased()) }.map { "\($0.name.lowercased())=\($0.value ?? "")" }.sorted().joined(separator: "&")
         return host.replacingOccurrences(of: "www.", with: "") + path.lowercased() + (ids.isEmpty ? "" : "?" + ids)
     }
     /// These sites do not allow apps to read their pages.
@@ -91,7 +96,7 @@ enum Browse {
     }
     /// Newest first, without sent and volunteer jobs.
     static func queue(_ cards: [Card]) -> [Card] {
-        cards.filter { !$0.sent && !($0.volunteer ?? false) && !($0.listingUrl ?? $0.applyUrl).isEmpty }.sorted { ($0.postedAt ?? 0) > ($1.postedAt ?? 0) }
+        cards.filter { !$0.sent && ApplyLog.shared.match($0) == nil && !($0.volunteer ?? false) && !($0.listingUrl ?? $0.applyUrl).isEmpty }.sorted { ($0.postedAt ?? 0) > ($1.postedAt ?? 0) }
     }
 }
 
@@ -128,6 +133,7 @@ extension Portal {
         if changed { questions = []; showDeck = false; lastAttach = ""; fill = nil; browseNote = "" }
         jobText = text; unsure = false
         apply(files: c)
+        applied = ApplyLog.shared.match(card); if changed { justMarked = false }
         if changed { autoMakeSoon() }
     }
     private func apply(files c: Card) {
@@ -190,7 +196,7 @@ extension Portal {
 
     // MARK: Files for this job
 
-    var canMake: Bool { !card.isNone && jobText.count >= 150 && fileFit != .fitted && !AnyJob.shared.writing }
+    var canMake: Bool { !card.isNone && jobText.count >= 150 && fileFit != .fitted && applied == nil && !AnyJob.shared.writing }
     func makeFiles() {
         guard canMake else { return }
         browseNote = ""
@@ -206,7 +212,7 @@ extension Portal {
     /// With the switch on: makes files for a job after you have looked at it for a few seconds, so quick looks cost nothing.
     func autoMakeSoon() {
         makeTask?.cancel()
-        guard browse, UserDefaults.standard.bool(forKey: "browseAuto"), !card.isNone, fileFit == .general else { return }
+        guard browse, UserDefaults.standard.bool(forKey: "browseAuto"), !card.isNone, applied == nil, fileFit == .general else { return }
         let id = card.id
         makeTask = Task { [weak self] in
             for _ in 0..<60 {   // also waits while files for another job are being made

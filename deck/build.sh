@@ -13,7 +13,7 @@ tmp="$(mktemp -d)"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-swiftc -O -parse-as-library -o "$app/Contents/MacOS/Apply Deck" "$here/main.swift" "$here/portal.swift" "$here/records.swift" "$here/questions.swift" "$here/details.swift" "$here/coach.swift" "$here/aisettings.swift" "$here/intro.swift" "$here/privacy.swift" "$here/anyjob.swift" "$here/answers.swift" "$here/questionhelp.swift" "$here/browse.swift" "$here/formanswers.swift" "$here/setup.swift" "$here/career.swift" -framework SwiftUI -framework AppKit -framework WebKit -framework Security
+swiftc -O -parse-as-library -o "$app/Contents/MacOS/Apply Deck" "$here/main.swift" "$here/portal.swift" "$here/records.swift" "$here/questions.swift" "$here/details.swift" "$here/coach.swift" "$here/aisettings.swift" "$here/intro.swift" "$here/privacy.swift" "$here/anyjob.swift" "$here/applied.swift" "$here/answers.swift" "$here/questionhelp.swift" "$here/browse.swift" "$here/formanswers.swift" "$here/setup.swift" "$here/career.swift" -framework SwiftUI -framework AppKit -framework WebKit -framework Security
 
 # icon: a document with a little arrow, drawn in code
 cat > "$tmp/icon.swift" <<'SWIFT'

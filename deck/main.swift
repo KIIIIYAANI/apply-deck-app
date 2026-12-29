@@ -18,6 +18,7 @@ struct Card: Codable, Identifiable, Hashable {
     let industry: String?, payHourly: Double?, volunteer: Bool?
     let creative: String?   // creative field ("Video & film", "Audio & music", ...) or empty
     let quick: Int?, life: Int?   // the two goals: Quick success and Lifestyle fit (0 to 99)
+    var appliedAt: Double? = nil
     var sent: Bool { status == "applied" }
     /// false = found and scored, but the letter and answers aren't written yet (press Apply).
     var prepared: Bool { status != "scored" }
@@ -56,7 +57,7 @@ final class Store: ObservableObject {
               let m = try? JSONDecoder().decode(Manifest.self, from: data) else {
             message = ""; return
         }
-        cards = m.cards; Details.shared.rebuild(profile: m.basics); basics = Details.shared.pairs
+        cards = m.cards; ApplyLog.shared.sync(m.cards); Details.shared.rebuild(profile: m.basics); basics = Details.shared.pairs
         FilesPanel.shared.update(from: m.cards)
     }
 
@@ -123,6 +124,7 @@ final class Store: ObservableObject {
     @Published var progress: [String: Progress] = [:]
     func apply(_ c: Card) {
         let id = c.id
+        if let a = ApplyLog.shared.match(c) { message = "You already applied to this job on \(a.date)."; return }
         guard hasProfile else { NotificationCenter.default.post(name: .openSetup, object: nil); return }
         guard Privacy.shared.allow(.ai, for: "write the cover letter and answers for \(c.company)") else {
             // Work-around: no AI. Open the application with the files you already have; you write the letter.
@@ -164,7 +166,9 @@ final class Store: ObservableObject {
         do { try p.run(); Privacy.shared.track(p, uses: useBoards ? [.ai, .jobBoards] : [.ai]) } catch { progress[id] = Progress(pct: 0, text: "Couldn't start: \(error.localizedDescription)", failed: true) }
     }
     func mark(_ c: Card, sent: Bool) {
-        if sent { Submissions.record(c) }   // keep a copy of what was sent, for the Sent tab
+        if sent { Submissions.record(c); ApplyLog.shared.add(c) } else { ApplyLog.shared.remove(c.id); AnyJob.shared.unmarkSent(url: c.listingUrl ?? c.applyUrl) }   // keep a copy of what was sent, for the Sent tab
+        // Not a deck job (found in Browse or Any job): the list above is all there is to change.
+        guard cards.contains(where: { $0.id == c.id }) else { message = sent ? "\(c.company) added to Sent" : "\(c.company) removed from Sent"; return }
         run([["deck/mark.mjs", c.id, sent ? "applied" : "ready"], ["deck/build-manifest.mjs"]],
             done: sent ? "\(c.company) moved to Sent" : "\(c.company) moved back to To apply")
     }
@@ -416,6 +420,7 @@ struct CardView: View {
     }
     @ObservedObject var store: Store
     @ObservedObject var files = FilesPanel.shared
+    @ObservedObject private var log = ApplyLog.shared
     @State private var showAnswers = false
     @State private var gotIt = false
 
@@ -454,22 +459,26 @@ struct CardView: View {
                 if card.sharedResume == true { Text("shared resume").font(.system(size: 10)).opacity(0.7) }
                 if card.sent { Text("Sent").font(.system(size: 10, weight: .bold)) }
             }
+            if !card.sent, let o = log.sameCompany(card) {
+                Text("You applied to another job here: \(o.title), \(o.date).").font(.system(size: 10, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+            }
+            if !card.sent, log.ask.contains(card.id) { AskSent(card: card, store: store) }
             SummaryDrop(card: card)
             if card.sent { SentDrop(card: card) }
             if let p = store.progress[card.id], !card.prepared || p.pct < 100 || p.failed {
                 ProgressRow(p: p)
             }
             if card.prepared {
-                HStack(spacing: 8) {
+                if !card.resume.isEmpty || !card.sent { HStack(spacing: 8) {
                     FileTile(label: "Resume", path: card.resume, symbol: "doc.text")
                     FileTile(label: "Cover letter", path: card.letter, symbol: "envelope")
-                }
+                } }
                 HStack(spacing: 8) {
-                    Button { Portal.show(card, store: store) } label: { Label("Apply here", systemImage: "rectangle.and.hand.point.up.left.fill") }
+                    if !card.sent { Button { Portal.show(card, store: store) } label: { Label("Apply here", systemImage: "rectangle.and.hand.point.up.left.fill") }
                         .buttonStyle(.borderedProminent).tint(Paper.limeEdge)
                         .disabled(URL(string: card.applyUrl) == nil)
-                        .help("Opens the application inside Apply Deck: it attaches your files and fills your details")
-                    Button("Browser") { if let u = URL(string: card.applyUrl) { NSWorkspace.shared.open(u) } }
+                        .help("Opens the application inside Apply Deck: it attaches your files and fills your details") }
+                    Button("Browser") { if let u = URL(string: card.applyUrl) { NSWorkspace.shared.open(u); log.askLater(card) } }
                         .disabled(URL(string: card.applyUrl) == nil)
                         .help("Open the application in your normal web browser")
                     Button(files.openId == card.id ? "Hide files" : "Files") { files.toggle(card) }
@@ -481,7 +490,7 @@ struct CardView: View {
                 .controlSize(.small)
                 HStack {
                     Spacer()
-                    Button(card.sent ? "Move back to To apply" : "Mark sent ✓") { store.mark(card, sent: !card.sent) }
+                    Button(card.sent ? "I did not apply" : "Mark sent ✓") { store.mark(card, sent: !card.sent) }
                         .controlSize(.small)
                 }
             } else {
@@ -490,6 +499,7 @@ struct CardView: View {
                     Text("Not prepared yet. Apply writes the cover letter and answers for this job only.")
                         .font(.system(size: 10)).opacity(0.7).fixedSize(horizontal: false, vertical: true)
                     Spacer()
+                    Button("Already applied") { store.mark(card, sent: true) }.controlSize(.small).disabled(running).help("You applied to this job somewhere else. It goes grey and moves to Sent.")
                     Button { store.apply(card) } label: { Label(running ? "Working…" : "Apply", systemImage: "paperplane.fill") }
                         .buttonStyle(.borderedProminent).tint(Paper.limeEdge).controlSize(.small)
                         .disabled(running)
@@ -615,6 +625,7 @@ struct ProgressRow: View {
 }
 
 struct ContentView: View {
+    @ObservedObject private var log = ApplyLog.shared
     @StateObject var store = Store()
     @AppStorage("onTop") var onTop = true
     @State private var tab = 0
@@ -686,8 +697,15 @@ struct ContentView: View {
     }
     func industryName(_ c: Card) -> String { (c.industry ?? "").isEmpty ? "Other" : c.industry! }
     var industries: [String] { Array(Set(store.cards.map(industryName))).sorted() }
-    var toApply: [Card] { ordered(store.cards.filter { !$0.sent && visible($0) }) }
-    var sent: [Card] { ordered(store.cards.filter { $0.sent && visible($0) }) }
+    var toApply: [Card] { ordered(store.cards.filter { !$0.sent && visible($0) && log.match($0) == nil }) }
+    /// Jobs you applied to, and the same jobs listed again. Shown grey under the others.
+    var already: [(card: Card, entry: AppliedJob)] {
+        store.cards.filter(visible).compactMap { c in log.match(c).map { (c, $0) } }.sorted { $0.1.at > $1.1.at }
+    }
+    var sent: [Card] {
+        let ids = Set(store.cards.map(\.id)), elsewhere = sort == .volunteer ? [] : log.jobs.filter { !ids.contains($0.id) }.map(\.card)
+        return ordered((store.cards.filter(\.sent) + elsewhere).filter(visible))
+    }
     var volunteerCount: Int { store.cards.filter { $0.volunteer ?? false }.count }
 
     private var tabs: some View {
@@ -712,7 +730,7 @@ struct ContentView: View {
                     Divider()
                     Picker("Industry", selection: $industryFilter) {
                         Text("All industries").tag("")
-                        ForEach(industries, id: \.self) { i in Text("\(i) (\(store.cards.filter { industryName($0) == i && !$0.sent }.count))").tag(i) }
+                        ForEach(industries, id: \.self) { i in Text("\(i) (\(store.cards.filter { industryName($0) == i && !$0.sent && log.match($0) == nil }.count))").tag(i) }
                     }
                 } label: { Image(systemName: industryFilter.isEmpty ? "arrow.up.arrow.down" : "line.3.horizontal.decrease.circle.fill") }
                     .menuIndicator(.hidden).fixedSize().help("Sort: \(sort.rawValue)")
@@ -784,7 +802,15 @@ struct ContentView: View {
                         }
                         CardView(card: c, store: store)
                     }
-                    if shown.isEmpty {
+                    if tab == 0, !already.isEmpty {
+                        HStack {
+                            Text("Already applied").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                            Text("\(already.count)").font(.system(size: 10)).foregroundStyle(.tertiary)
+                            Spacer()
+                        }.padding(.top, 8)
+                        ForEach(already, id: \.card.id) { AppliedRow(card: $0.card, entry: $0.entry, store: store) }
+                    }
+                    if shown.isEmpty, tab == 1 || already.isEmpty {
                         Text(tab == 0 ? "No jobs yet. Press the magnifying glass at the top to find some." : "Nothing sent yet. Press \"Mark sent\" on a card after you submit.")
                             .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 30)
                     }

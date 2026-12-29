@@ -411,11 +411,17 @@
   new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(() => hello("grew"), 1200); })
     .observe(document.documentElement, { childList: true, subtree: true });
 
+  // The site says it has the application ("Thank you for applying"). Used to mark the job as sent, so it is not applied to twice.
+  function saysApplied() {
+    return /thank(s| you) for (applying|your application|submitting your application)|(your )?application (has been |was |is )?(successfully )?(submitted|received|sent)\b|(received|submitted) your application|you('|’)?(ve| have) (already |successfully )?applied/i.test(((document.body && document.body.innerText) || "").slice(0, 20000));
+  }
+  window.__deck.saysApplied = saysApplied;
+
   // Keep a copy of the form at the moment the person presses the site's Submit button.
   const isSubmit = (t) => t && t.closest && t.closest('button, input[type="submit"], [role="button"]');
   document.addEventListener("click", (e) => {
     const b = isSubmit(e.target);
-    if (b && /submit|send application|apply now|finish|complete application/i.test(clean(b.innerText || b.value))) post({ type: "snap", frame: frameId, fields: snapshot(), url: location.href });
+    if (b && /submit|send application|apply now|finish|complete application/i.test(clean(b.innerText || b.value))) post({ type: "snap", frame: frameId, fields: snapshot(), url: location.href, done: saysApplied() });
   }, true);
-  document.addEventListener("submit", () => post({ type: "snap", frame: frameId, fields: snapshot(), url: location.href }), true);
+  document.addEventListener("submit", () => post({ type: "snap", frame: frameId, fields: snapshot(), url: location.href, done: saysApplied() }), true);
 })();

@@ -65,6 +65,9 @@ final class Portal: NSObject, ObservableObject, WKUIDelegate, WKNavigationDelega
     @Published var lastAttach = ""
     @Published var questions: [FormField] = []   // left for you: required first
     @Published var showDeck = false
+    @Published var applied: AppliedJob?       // you already applied to this job: nothing is filled or made by itself
+    @Published var justMarked = false         // the site confirmed it, so the app marked it: offer Undo
+    private var watchTask: Task<Void, Never>?
     @Published var problem: String?           // why the page is blank, shown over the page
     private var slowTimer: Task<Void, Never>?
 
@@ -85,6 +88,7 @@ final class Portal: NSObject, ObservableObject, WKUIDelegate, WKNavigationDelega
         }
         let p = Portal(card: c, basics: Details.shared.pairs)
         p.store = store
+        p.applied = ApplyLog.shared.match(c)
         open[c.id] = p
         p.makeWindow()
     }
@@ -171,7 +175,7 @@ final class Portal: NSObject, ObservableObject, WKUIDelegate, WKNavigationDelega
     }
 
     func windowWillClose(_ n: Notification) {
-        autoTask?.cancel(); slowTimer?.cancel()
+        autoTask?.cancel(); slowTimer?.cancel(); watchTask?.cancel()
         web.configuration.userContentController.removeScriptMessageHandler(forName: "deck", contentWorld: world)
         identifyTask?.cancel(); makeTask?.cancel(); urlWatch = nil
         Portal.open[browse ? "browse" : card.id] = nil
@@ -250,14 +254,44 @@ final class Portal: NSObject, ObservableObject, WKUIDelegate, WKNavigationDelega
         case "hello", "grew":
             // While browsing, only a real application form is filled: not a search box, and never for an unknown job.
             let n = body["inputs"] as? Int ?? 0
-            if browse ? (n >= 4 && !card.isNone && !unsure && Browse.mayRead(web.url)) : n > 0 { scheduleAuto() }
+            if browse ? (n >= 4 && !card.isNone && !unsure && Browse.mayRead(web.url)) : n > 0, applied == nil { scheduleAuto() }
         case "snap":
             if card.isNone { break }
             let list = (body["fields"] as? [[String: String]] ?? []).compactMap { d in d["label"].flatMap { l in d["value"].map { FieldValue(label: l, value: $0) } } }
             Submissions.saveForm(card, fields: list, url: body["url"] as? String ?? "")
+            submitPressed(on: body["url"] as? String ?? "", saidBefore: body["done"] as? Bool ?? false)
         default: break
         }
     }
+    /// Sign-up, sign-in and profile pages have Submit buttons too, but they are not applications.
+    static func isAccountPage(_ s: String) -> Bool {
+        s.lowercased().range(of: #"(sign-?_?up|sign-?_?in|log-?_?in|register|registration|my-?profile|/profile|/account|password|subscribe|newsletter)"#, options: .regularExpression) != nil
+    }
+    /// You pressed the site's Submit. If the site then says it has your application, the job is marked as sent (with Undo). Otherwise the card asks you.
+    private func submitPressed(on page: String, saidBefore: Bool) {
+        let c = card
+        guard applied == nil, !c.isNone, !unsure, !Portal.isAccountPage(page) else { return }
+        ApplyLog.shared.askLater(c)
+        watchTask?.cancel()
+        guard !saidBefore else { return }
+        watchTask = Task { [weak self] in
+            for wait in [2.0, 3.0, 5.0, 10.0] {
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                guard !Task.isCancelled, let self, self.applied == nil, self.card.id == c.id else { return }
+                for key in Array(self.frames.keys) {
+                    if (await self.call(key, "return window.__deck ? window.__deck.saysApplied() : false;") as? Bool) == true, self.card.id == c.id, self.applied == nil { self.justMarked = true; self.setSent(); return }
+                }
+            }
+        }
+    }
+    /// Marks the job as sent without reading the form again: the copy was saved when you pressed Submit.
+    private func setSent() {
+        store?.mark(card, sent: true)
+        if card.isWeb { AnyJob.shared.markSent(url: card.listingUrl ?? card.applyUrl) }
+        applied = ApplyLog.shared.match(card)
+    }
+    func undoSent() { store?.mark(card, sent: false); applied = nil; justMarked = false }
+    func differentJob() { ApplyLog.shared.notSame(card); applied = nil }
     func fillAgain() { if frames.count > 0, fill != nil { scheduleAuto() } }
     /// Fill shortly after a form appears or grows (waits for the page to settle).
     private func scheduleAuto() {
@@ -530,8 +564,7 @@ final class Portal: NSObject, ObservableObject, WKUIDelegate, WKNavigationDelega
     func markSent() {
         Task {
             await saveSnapshot()
-            if card.isWeb { Submissions.record(card); AnyJob.shared.markSent(url: card.listingUrl ?? card.applyUrl); browseNote = "Saved a copy of what you sent." }
-            else { store?.mark(card, sent: true) }
+            justMarked = true; setSent()
         }
     }
 }
@@ -596,6 +629,7 @@ struct PortalView: View {
                         Text(card.title).font(.system(size: 11)).opacity(0.75)
                         if !card.pay.isEmpty { Text(card.pay).font(.system(size: 12, weight: .bold)).padding(.top, 2) }
                     }
+                    if let a = portal.applied { AppliedNote(portal: portal, entry: a) }
                     VStack(alignment: .leading, spacing: 6) {
                         Button { portal.fillDetails() } label: { Label("Fill everything I can", systemImage: "wand.and.stars") }
                             .buttonStyle(.borderedProminent).tint(Paper.limeEdge)
@@ -620,8 +654,8 @@ struct PortalView: View {
                         FileTile(label: "Cover letter", path: card.letter, symbol: "envelope")
                     } }
                     Divider()
-                    Button(card.sent ? "Already marked sent" : "I submitted it: mark sent ✓") { portal.markSent() }
-                        .disabled(card.sent || card.isNone)
+                    Button(portal.applied != nil ? "Already marked sent" : "I submitted it: mark sent ✓") { portal.markSent() }
+                        .disabled(portal.applied != nil || card.isNone)
                         .controlSize(.small)
                     Text("A copy of everything on the form is kept for the Sent tab.").font(.system(size: 9)).opacity(0.6)
                 }
@@ -632,6 +666,22 @@ struct PortalView: View {
         }
         .foregroundStyle(Paper.ink)
         .environment(\.colorScheme, .light)
+    }
+}
+
+/// Beside the page: this job is already on your list.
+struct AppliedNote: View {
+    @ObservedObject var portal: Portal
+    let entry: AppliedJob
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(portal.justMarked ? "Marked as applied" : "You already applied to this job", systemImage: "checkmark.circle.fill").font(.system(size: 12, weight: .bold)).fixedSize(horizontal: false, vertical: true)
+            Text(portal.justMarked ? "It is in Sent, and grey in your job list." : "Sent \(entry.date). The app does not fill this form by itself.").font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+            if portal.justMarked { Button("Undo") { portal.undoSent() } }
+            else if entry.id != portal.card.id { Button("This is a different job") { portal.differentJob() } }
+        }
+        .controlSize(.small).foregroundStyle(Color(white: 0.25)).padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.86)))
     }
 }
 

@@ -120,13 +120,13 @@ const cards = [];
 for (const j of Object.values(jobs)) {
   if (!["scored", "ready", "applied"].includes(j.status)) continue;
   const extra = { summary: j.summary || "", keywords: j.keywords || [], listingUrl: j.url || j.applyUrl || "",
-    industry: industryOf({ ...j, text: j.listing || j.text }), payHourly: hourly(j.pay), volunteer: isVolunteer(j),
+    industry: industryOf({ ...j, text: j.listing || j.text }), payHourly: hourly(j.pay), volunteer: isVolunteer(j), ...(j.appliedAt ? { appliedAt: j.appliedAt } : {}),
     ...goalScores(j, TARGETS, hourly(j.pay)), creative: creativeOf(j) };
   if (!j.tailored) {
     // Found and scored but not prepared yet: the Deck shows an Apply button that prepares it.
     cards.push({ id: j.id, company: prettyCompany(j.company), title: j.title, track: trackOf(j.title), pay: prettyPay(j.pay),
       callback: j.callback_score ?? null, fit: j.fit_score ?? null, postedAt: j.postedAt || null, postedSource: j.postedSource || j.platform || "",
-      sharedResume: false, applyUrl: j.applyUrl || j.url || "", status: "scored", resume: "", letter: "", folder: "", answers: [], ...extra });
+      sharedResume: false, applyUrl: j.applyUrl || j.url || "", status: j.status === "applied" ? "applied" : "scored", resume: "", letter: "", folder: "", answers: [], ...extra });
     continue;
   }
   const track = j.track || trackOf(j.title);

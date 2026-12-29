@@ -37,7 +37,7 @@ try {
 } finally { clearInterval(tick); }
 
 const fresh = JSON.parse(fs.readFileSync(FILE, "utf8"));   // re-read in case something else saved meanwhile
-fresh[id] = { ...fresh[id], track, questions, tailored: t, fit_score: t.fit_score, callback_score: t.callback_score, velocity: t.velocity, why: t.why, status: "ready", updatedAt: Date.now() };
+fresh[id] = { ...fresh[id], track, questions, tailored: t, fit_score: t.fit_score, callback_score: t.callback_score, velocity: t.velocity, why: t.why, status: fresh[id].status === "applied" ? "applied" : "ready", updatedAt: Date.now() };
 fs.writeFileSync(FILE, JSON.stringify(fresh, null, 2));
 
 say(90, "Making the Word files");

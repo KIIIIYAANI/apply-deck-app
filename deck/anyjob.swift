@@ -46,6 +46,7 @@ final class AnyJob: ObservableObject {
     @Published var note = ""
     @Published var makingFor = ""   // the job Browse asked for
     private var known: (company: String, title: String)?
+    @Published var already: AppliedJob?   // the link you gave is a job you applied to
     var jump = false   // set by the web address bar: scroll to the job box, where the progress shows
     private var process: Process?
     var writing: Bool { process != nil }
@@ -155,8 +156,24 @@ final class AnyJob: ObservableObject {
         guard let i = letters.firstIndex(where: { Browse.bare($0.url) == Browse.bare(url) }) else { return }
         letters[i].sentAt = Date(); saveIndex()
     }
-    func write(fitted: Bool? = nil) {
+    func unmarkSent(url: String) {
+        guard let i = letters.firstIndex(where: { !url.isEmpty && Browse.bare($0.url) == Browse.bare(url) }), letters[i].sentAt != nil else { return }
+        letters[i].sentAt = nil; saveIndex()
+    }
+    /// The job in the list of jobs you applied to, or nil.
+    func appliedEntry(_ l: SavedLetter) -> AppliedJob? { ApplyLog.shared.match(url: l.url, company: l.company, title: l.title) }
+    func setApplied(_ l: SavedLetter, _ on: Bool) {
+        if on {
+            let id = l.url.isEmpty ? "any-\(l.id.uuidString)" : "web-" + Browse.hash(l.url)
+            ApplyLog.shared.add(id: id, company: l.company, title: l.title, urls: [l.url])
+            Submissions.record(Card.web(url: l.url, company: l.company, title: l.title).with(id: id, resume: l.resumeFile ?? "", letter: l.file))
+        } else if let e = appliedEntry(l) { ApplyLog.shared.remove(e.id) }
+        if let i = letters.firstIndex(where: { $0.id == l.id }) { letters[i].sentAt = on ? Date() : nil; saveIndex(); if current?.id == l.id { current = letters[i] } }
+    }
+    func write(fitted: Bool? = nil, anyway: Bool = false) {
         guard canWrite else { return }
+        already = anyway ? nil : ApplyLog.shared.match(url: link)
+        if already != nil { progress = nil; return }   // no AI is used until you say so
         guard ProfileFile.exists else { NotificationCenter.default.post(name: .openSetup, object: nil); return }
         makingFor = ""; known = nil
         let fit = fitted ?? self.fit
@@ -395,6 +412,7 @@ final class ResumePDF: NSObject, WKNavigationDelegate {
 
 struct AnyJobView: View {
     @ObservedObject var job = AnyJob.shared
+    @ObservedObject private var log = ApplyLog.shared
     @State private var dropping = false
     @State private var linkOver = false
 
@@ -471,6 +489,12 @@ struct AnyJobView: View {
                 Button(job.showPaste ? "Use the link instead" : "Paste the description instead") { job.showPaste.toggle(); job.progress = nil }
                     .buttonStyle(.link).font(.system(size: 11)).disabled(job.writing)
             }
+            if let a = job.already {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("You already applied to this job on \(a.date).", systemImage: "checkmark.circle.fill").font(.system(size: 12, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                    HStack { Button("Make files anyway") { job.write(anyway: true) }; Button("Close") { job.already = nil } }.controlSize(.small)
+                }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.86)))
+            }
             HStack {
                 Button { job.write() } label: { Label(job.fit ? "Make resume and letter" : "Write cover letter", systemImage: "pencil.and.scribble").fixedSize() }
                     .buttonStyle(.borderedProminent).tint(Color(red: 0.25, green: 0.50, blue: 0.05)).disabled(!job.canWrite)
@@ -492,6 +516,12 @@ struct AnyJobView: View {
     private var resultBox: some View {
         box {
             if let l = job.current {
+                HStack {
+                    if let a = job.appliedEntry(l) {
+                        Label("You applied to this job on \(a.date)", systemImage: "checkmark.circle.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(white: 0.36))
+                        Spacer(); Button("I did not apply") { job.setApplied(l, false) }
+                    } else { Spacer(); Button("I applied to this job ✓") { job.setApplied(l, true) }.help("Keeps a copy in Sent, and greys the job out everywhere") }
+                }.controlSize(.small)
                 Text([l.title, l.company].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 13, weight: .bold))
                 if !l.check.isEmpty {
                     VStack(alignment: .leading, spacing: 3) {
@@ -535,11 +565,12 @@ struct AnyJobView: View {
                     Button { job.open(l) } label: {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(l.company.isEmpty ? l.title : l.company).font(.system(size: 12, weight: .semibold))
-                            Text("\(l.title) · \(l.at.formatted(date: .abbreviated, time: .omitted))" + (l.sentAt == nil ? "" : " · Sent")).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                            Text("\(l.title) · \(l.at.formatted(date: .abbreviated, time: .omitted))" + (job.appliedEntry(l) == nil ? "" : " · Applied")).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                    if job.appliedEntry(l) == nil { Button("I applied") { job.setApplied(l, true) }.controlSize(.small) }
                     Button { job.delete(l) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Move these files to the Trash")
-                }.disabled(job.writing)
+                }.disabled(job.writing).opacity(job.appliedEntry(l) == nil ? 1 : 0.5)
             }
         }
     }
