@@ -40,7 +40,7 @@ Open Set up again at any time with the person button.
 - **No repeats:** a job you applied to goes grey at the end of the list, and the same job listed again goes grey too. Browse and Any job warn you, and the search leaves it out.
 - **Browse new jobs:** look through listings in the app. The resume and letter beside the page change to fit the open job.
 - **Apply window:** fills in what it knows and asks you the rest on question cards, with a plain explanation of each question.
-- **Any job:** paste a link or a description from any site and get a one-page resume and a letter for it.
+- **Any job:** paste a link or a description from any site and get a one-page resume and a letter for it. The application then opens in the app and is filled for you to check. You press Submit.
 - **Answers:** drafts answers for applications you fill in by hand.
 - **Path:** when you get a job, press **I got this job**. The app shows the skills the job gives you, three directions it can open, the roles on each one, and what is still to learn. Mark a skill when you can do it, and it goes into your profile. Each new job you take builds on the last one. **Where can this lead?** on any card looks ahead before you apply.
 - **Coach:** talk about how to get more callbacks, with real counts from your saved listings.

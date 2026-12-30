@@ -830,6 +830,7 @@ struct ContentView: View {
         .environment(\.colorScheme, .light)
         .frame(minWidth: 360, idealWidth: 420, minHeight: 440)
         .onAppear {
+            AnyJob.shared.store = store
             store.load(); store.refresh(); applyOnTop()
             // First run: ask the new user for their own AI, details and goals. It can be skipped.
             if SetupModel.needed { showSetup = true }

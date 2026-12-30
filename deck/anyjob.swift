@@ -48,6 +48,9 @@ final class AnyJob: ObservableObject {
     private var known: (company: String, title: String)?
     @Published var already: AppliedJob?   // the link you gave is a job you applied to
     var jump = false   // set by the web address bar: scroll to the job box, where the progress shows
+    weak var store: Store?
+    private var openAfter = false      // open the application when the files are ready
+    private var openLetter: UUID?      // waiting for this one's resume PDF
     private var process: Process?
     var writing: Bool { process != nil }
     var resume: URL? { resumes.first { $0.lastPathComponent == chosen } ?? resumes.first }
@@ -133,7 +136,7 @@ final class AnyJob: ObservableObject {
     func drop(_ u: URL) {
         guard !writing else { return }
         link = u.absoluteString; showPaste = false
-        DispatchQueue.main.async { self.write() }   // after the drop ends, so a permission question can show
+        DispatchQueue.main.async { self.write(apply: true) }   // after the drop ends, so a permission question can show
     }
     func openPage() {
         let s = link.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -170,8 +173,29 @@ final class AnyJob: ObservableObject {
         } else if let e = appliedEntry(l) { ApplyLog.shared.remove(e.id) }
         if let i = letters.firstIndex(where: { $0.id == l.id }) { letters[i].sentAt = on ? Date() : nil; saveIndex(); if current?.id == l.id { current = letters[i] } }
     }
-    func write(fitted: Bool? = nil, anyway: Bool = false) {
+    /// The job's page, when the link can be opened in the Apply window. LinkedIn, Indeed and similar sites do not allow apps on their pages.
+    var applyLink: URL? { AnyJob.webAddress(in: link).flatMap { Browse.mayRead($0) ? $0 : nil } }
+    /// Opens the Apply window for a link, as the Apply button on a job card does: it fills the form and attaches the files. You press Submit.
+    /// Without files made for this job, it uses the resume you already have.
+    func openApplication(_ url: String, company: String = "", title: String = "") {
+        guard let store else { return }
+        let here = Browse.bare(url)
+        let name = company.isEmpty ? (URL(string: url)?.host ?? "").replacingOccurrences(of: "www.", with: "") : company
+        let c = store.cards.first { [$0.listingUrl ?? "", $0.applyUrl].contains { !$0.isEmpty && Browse.bare($0) == here } } ?? .web(url: url, company: name, title: title)
+        let f = Browse.files(c, deck: store.cards)
+        let ready = c.with(resume: f.resume, letter: f.letter, folder: f.folder)
+        if let p = Portal.open[c.id], p.applied == nil, p.card.resume != ready.resume || p.card.letter != ready.letter {   // already open: swap in the new files
+            p.card = ready
+            if p.lastAttach.contains("attached") { p.lastAttach = "New files are ready. The form still has the old ones: remove them there, then drag these in." } else { p.fillAgain() }
+        }
+        Portal.show(ready, store: store)
+    }
+    func openApplication(_ l: SavedLetter) { openApplication(l.url, company: l.company, title: l.title) }
+
+    /// apply: also open the application when the files are ready.
+    func write(fitted: Bool? = nil, anyway: Bool = false, apply: Bool = false) {
         guard canWrite else { return }
+        openAfter = false; openLetter = nil
         already = anyway ? nil : ApplyLog.shared.match(url: link)
         if already != nil { progress = nil; return }   // no AI is used until you say so
         guard ProfileFile.exists else { NotificationCenter.default.post(name: .openSetup, object: nil); return }
@@ -182,8 +206,12 @@ final class AnyJob: ObservableObject {
         if !usePaste, !Privacy.shared.allow(.jobBoards, for: "read the job page you pasted") {
             showPaste = true; progress = Progress(pct: 0, text: "The app is not allowed to read job pages now. Paste the job description in the box above, or press the hand button to change this.", failed: true); return
         }
+        // Asked now, not when the files are ready: you may be doing something else by then.
+        let open = apply && applyLink != nil && Privacy.shared.allow(.applySites, for: "open the application when your files are ready")
         guard Privacy.shared.allow(.ai, for: fit ? "fit your resume and write a cover letter for the job you pasted" : "write a cover letter for the job you pasted") else {
-            progress = Progress(pct: 0, text: "Your AI is off or not allowed, so nothing was written. Change this with the hand button.", failed: true); return
+            progress = Progress(pct: 0, text: "Your AI is off or not allowed, so nothing was written. Change this with the hand button." + (open ? " The application opens with the resume you already have." : ""), failed: true)
+            if open, let u = applyLink { openApplication(u.absoluteString) }
+            return
         }
         current = nil; draft = ""; resumeDraft = ""
         progress = Progress(pct: 3, text: "Starting")
@@ -198,7 +226,7 @@ final class AnyJob: ObservableObject {
         let out = Pipe(), inp = Pipe()
         p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = inp
         do { try p.run() } catch { progress = Progress(pct: 0, text: "Could not start: \(error.localizedDescription)", failed: true); return }
-        process = p
+        process = p; openAfter = open
         Privacy.shared.track(p, uses: usePaste ? [.ai] : [.ai, .jobBoards])
         let data = (try? JSONEncoder().encode(input)) ?? Data()
         Task.detached {
@@ -226,6 +254,7 @@ final class AnyJob: ObservableObject {
 
     private func finish(_ line: String, url: String) {
         process = nil
+        let open = openAfter; openAfter = false
         if line.hasPrefix("RESULT "), let r = try? JSONDecoder().decode(LetterResult.self, from: Data(line.dropFirst(7).utf8)) {
             progress = nil
             let name = r.company.isEmpty ? known?.company ?? "" : r.company
@@ -234,12 +263,18 @@ final class AnyJob: ObservableObject {
             l.file = makeFile(l)
             letters.insert(l, at: 0); saveIndex()
             show(l)
+            if open { openLetter = l.id }
             makeResume(l)
+            if open, !l.hasResume { openLetter = nil; openApplication(l) }   // letter only: nothing to wait for
             listing = ""; showPaste = false
         } else if line.hasPrefix("ERROR ") {
             let parts = line.split(separator: " ", maxSplits: 2).map(String.init)
             if parts.count > 1, parts[1] == "paste" { showPaste = true }
             progress = Progress(pct: 0, text: parts.count > 2 ? parts[2] : "Something went wrong. Try again.", failed: true)
+            if open, let u = AnyJob.webAddress(in: url) {
+                progress?.text += " The application is open with the resume you already have."
+                openApplication(u.absoluteString)
+            }
         } else {
             progress = Progress(pct: 0, text: "Stopped before the letter was finished.", failed: true)
         }
@@ -273,6 +308,7 @@ final class AnyJob: ObservableObject {
         let to = folder(l).appendingPathComponent(fileName("Resume", l.company))
         ResumePDF.make(name: detail("name"), contact: contact, text: text, to: to) { result in
             self.making = false
+            defer { if self.openLetter == l.id, let now = self.letters.first(where: { $0.id == l.id }), now.resume == text { self.openLetter = nil; self.openApplication(now) } }
             guard var now = self.letters.first(where: { $0.id == l.id }), now.resume == text else { return }   // changed or deleted meanwhile
             if result == .failed { self.note = "Could not make the resume PDF. Copy the text instead."; return }
             self.note = result == .tooLong ? "The resume does not fit on one page. Shorten it and save again." : ""
@@ -473,7 +509,7 @@ struct AnyJobView: View {
         box {
             Text("2. The job").font(.system(size: 14, weight: .bold))
             HStack {
-                TextField("Paste or drop the job link here", text: $job.link).textFieldStyle(.roundedBorder).onSubmit { job.write() }
+                TextField("Paste or drop the job link here", text: $job.link).textFieldStyle(.roundedBorder).onSubmit { job.write(apply: true) }
                 Button("Paste") { job.pasteLink() }.help("Puts the link you copied into the box")
                 Button { job.openPage() } label: { Image(systemName: "safari") }.help("Open the job page in your browser").disabled(job.link.isEmpty)
             }
@@ -496,8 +532,15 @@ struct AnyJobView: View {
                 }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.86)))
             }
             HStack {
-                Button { job.write() } label: { Label(job.fit ? "Make resume and letter" : "Write cover letter", systemImage: "pencil.and.scribble").fixedSize() }
-                    .buttonStyle(.borderedProminent).tint(Color(red: 0.25, green: 0.50, blue: 0.05)).disabled(!job.canWrite)
+                if job.applyLink != nil {
+                    Button { job.write(apply: true) } label: { Label("Apply", systemImage: "paperplane.fill").fixedSize() }
+                        .buttonStyle(.borderedProminent).tint(Color(red: 0.25, green: 0.50, blue: 0.05)).disabled(!job.canWrite)
+                        .help("Makes your files, then opens the application and fills it. You check it and press Submit.")
+                    Button("Only make the files") { job.write() }.disabled(!job.canWrite)
+                } else {
+                    Button { job.write() } label: { Label(job.fit ? "Make resume and letter" : "Write cover letter", systemImage: "pencil.and.scribble").fixedSize() }
+                        .buttonStyle(.borderedProminent).tint(Color(red: 0.25, green: 0.50, blue: 0.05)).disabled(!job.canWrite)
+                }
                 if job.writing { Button("Stop") { job.stop() } }
                 Spacer()
             }
@@ -551,6 +594,11 @@ struct AnyJobView: View {
                     if l.hasResume { FileTile(label: "Resume for this job", path: job.edited || job.making ? "" : l.resumeFile ?? "", symbol: "doc.text") }
                     FileTile(label: "Cover letter", path: job.edited ? "" : l.file, symbol: "envelope")
                 }
+                if job.appliedEntry(l) == nil, Browse.mayRead(URL(string: l.url)) {
+                    Button { job.openApplication(l) } label: { Label("Open and fill the application", systemImage: "paperplane.fill") }
+                        .buttonStyle(.borderedProminent).tint(Color(red: 0.25, green: 0.50, blue: 0.05)).disabled(job.edited || job.making)
+                        .help("Opens the job in Apply Deck, fills the form and attaches these files. You press Submit.")
+                }
                 Button { Answers.shared.job = l.id; NotificationCenter.default.post(name: .openAnswers, object: nil) } label: { Label("Answer this job's questions", systemImage: "text.bubble") }
                     .controlSize(.small).help("Opens Answers and uses this resume and letter")
             }
@@ -584,7 +632,7 @@ struct AnyJobView: View {
 }
 
 /// The web address bar at the top of the main window. Drop a job link on it (or paste one) from any tab:
-/// it opens Any job and starts the resume and cover letter.
+/// it makes the resume and cover letter (Any job shows the progress), then opens the application and fills it.
 struct LinkBar: View {
     let opened: () -> Void   // switches the window to the Any job tab
     @ObservedObject private var job = AnyJob.shared
