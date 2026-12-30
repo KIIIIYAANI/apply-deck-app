@@ -302,7 +302,7 @@ struct CareerView: View {
     private func withoutAI(_ p: PathResult, _ j: CareerJob) -> some View {
         box {
             head("Better-paid jobs that use these skills")
-            if p.next.isEmpty { Text("None of your saved listings with these skills pays more. Find more jobs, then make the path again.").font(.system(size: 12)).fixedSize(horizontal: false, vertical: true) }
+            if p.next.isEmpty { Text("None of your saved listings with these skills pays more. Press New jobs, then make the path again.").font(.system(size: 12)).fixedSize(horizontal: false, vertical: true) }
             ForEach(p.next, id: \.self) { n in
                 VStack(alignment: .leading, spacing: 1) { link("\(n.title), \(n.company)", n.url); Text("Up to $\(Int(n.pay.rounded())) an hour. Same skills: \(n.same.joined(separator: ", "))").font(.system(size: 11)).opacity(0.75).fixedSize(horizontal: false, vertical: true) }
             }

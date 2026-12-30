@@ -36,6 +36,7 @@ Open Set up again at any time with the person button.
 ## What it does
 
 - **To apply:** job cards with two scores. *Quick success* is how fast the job can turn into paid work. *Lifestyle fit* is how well it fits your pay, schedule and goals.
+- **New jobs:** one button searches the job boards and puts what it finds at the top of your list.
 - **No repeats:** a job you applied to goes grey at the end of the list, and the same job listed again goes grey too. Browse and Any job warn you, and the search leaves it out.
 - **Browse new jobs:** look through listings in the app. The resume and letter beside the page change to fit the open job.
 - **Apply window:** fills in what it knows and asks you the rest on question cards, with a plain explanation of each question.

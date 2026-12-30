@@ -1,6 +1,6 @@
 // Builds the files the Apply Deck shows: one folder per job with a resume and a cover letter (Word),
 // plus manifest.json listing every job that's ready to apply to.
-// Run: node deck/build-manifest.mjs        (the Deck's Refresh button runs this too)
+// Run: node deck/build-manifest.mjs        (the Deck runs this when it opens and after each search)
 import fs from "fs";
 import path from "path";
 import os from "os";
@@ -120,7 +120,7 @@ const cards = [];
 for (const j of Object.values(jobs)) {
   if (!["scored", "ready", "applied"].includes(j.status)) continue;
   const extra = { summary: j.summary || "", keywords: j.keywords || [], listingUrl: j.url || j.applyUrl || "",
-    industry: industryOf({ ...j, text: j.listing || j.text }), payHourly: hourly(j.pay), volunteer: isVolunteer(j), ...(j.appliedAt ? { appliedAt: j.appliedAt } : {}),
+    industry: industryOf({ ...j, text: j.listing || j.text }), payHourly: hourly(j.pay), volunteer: isVolunteer(j), ...(j.appliedAt ? { appliedAt: j.appliedAt } : {}), ...(j.foundAt ? { foundAt: j.foundAt } : {}),
     ...goalScores(j, TARGETS, hourly(j.pay)), creative: creativeOf(j) };
   if (!j.tailored) {
     // Found and scored but not prepared yet: the Deck shows an Apply button that prepares it.

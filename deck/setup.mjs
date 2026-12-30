@@ -1,6 +1,6 @@
 // Set up backend.
 //   node deck/setup.mjs resume < text   -> {headline, experience, skills, education} read from a resume (uses your AI)
-//   node deck/setup.mjs search < json   -> writes data/sweep.json from {targets:[job titles], level}, so "Find more jobs" looks for your kind of work
+//   node deck/setup.mjs search < json   -> writes data/sweep.json from {targets:[job titles], level}, so "New jobs" looks for your kind of work
 import fs from "fs";
 import path from "path";
 import { creativeOf, CREATIVE_SEARCH } from "../lib/creative.mjs";

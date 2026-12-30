@@ -18,7 +18,9 @@ struct Card: Codable, Identifiable, Hashable {
     let industry: String?, payHourly: Double?, volunteer: Bool?
     let creative: String?   // creative field ("Video & film", "Audio & music", ...) or empty
     let quick: Int?, life: Int?   // the two goals: Quick success and Lifestyle fit (0 to 99)
-    var appliedAt: Double? = nil
+    var appliedAt: Double? = nil, foundAt: Double? = nil
+    /// Found by a search in the last 24 hours: these go to the top.
+    var isNew: Bool { guard !sent, let ms = foundAt else { return false }; return Date().timeIntervalSince1970 - ms / 1000 < 86400 }
     var sent: Bool { status == "applied" }
     /// false = found and scored, but the letter and answers aren't written yet (press Apply).
     var prepared: Bool { status != "scored" }
@@ -83,9 +85,10 @@ final class Store: ObservableObject {
             await MainActor.run { self.busy = false; self.message = msg; self.load() }
         }
     }
+    /// Reads the saved jobs again. Runs by itself when the app opens; it does not search.
     func refresh() { run([["deck/build-manifest.mjs"]], done: "Up to date") }
 
-    /// Find more jobs: searches the remote job boards in data/sweep.json, scores new matches, then rebuilds the deck.
+    /// The "New jobs" button: searches the remote job boards in data/sweep.json, scores new matches, then rebuilds the deck.
     /// deck/sweep.mjs prints one line per step; the status line follows it live.
     func findMore() {
         guard Privacy.shared.allow(.jobBoards, for: "search the job boards for new jobs") else {
@@ -113,7 +116,7 @@ final class Store: ObservableObject {
             let ok = proc.terminationStatus == 0, last = buf.last
             Task { @MainActor in
                 if ok { self.run([["deck/build-manifest.mjs"]], done: last) }
-                else { self.busy = false; self.message = "Search stopped: \(last.suffix(160))" }
+                else { self.run([["deck/build-manifest.mjs"]], done: "Search stopped: \(last.suffix(160))") }   // keeps the jobs it found before it stopped
             }
         }
         do { try p.run(); Privacy.shared.track(p, uses: useAI ? [.jobBoards, .ai] : [.jobBoards]) } catch { busy = false; message = "Couldn't start the search: \(error.localizedDescription)" }
@@ -446,6 +449,7 @@ struct CardView: View {
             HStack(spacing: 6) {
                 Image(systemName: "calendar").font(.system(size: 10))
                 Text(postedText(card)).font(.system(size: 11, weight: .medium))
+                if card.isNew { Text("New").font(.system(size: 10, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Color(red: 0.25, green: 0.50, blue: 0.05))) }
                 if card.old { Text("over 2 weeks old").font(.system(size: 10, weight: .semibold)).foregroundStyle(.orange) }
                 Spacer()
             }
@@ -655,6 +659,7 @@ struct ContentView: View {
 
     /// Best match: newer than two weeks first (prepared jobs, then best callback odds); older listings at the bottom.
     func best(_ a: Card, _ b: Card) -> Bool {
+        if a.isNew != b.isNew { return a.isNew }
         if a.old != b.old { return !a.old }
         if a.prepared != b.prepared { return a.prepared }
         return (a.callback ?? 0) > (b.callback ?? 0)
@@ -687,7 +692,7 @@ struct ContentView: View {
         case .industry: return (c.industry ?? "").isEmpty ? "Other" : c.industry!
         case .type: return c.track
         case .pay: return c.payHourly == nil ? "Pay not listed" : ""
-        case .best: return c.old ? "Older than 2 weeks" : ""
+        case .best: return c.isNew ? "New, found in the last 24 hours" : c.old ? "Older than 2 weeks" : store.cards.contains { $0.isNew } ? "Your other jobs" : ""
         default: return ""
         }
     }
@@ -734,10 +739,9 @@ struct ContentView: View {
                     }
                 } label: { Image(systemName: industryFilter.isEmpty ? "arrow.up.arrow.down" : "line.3.horizontal.decrease.circle.fill") }
                     .menuIndicator(.hidden).fixedSize().help("Sort: \(sort.rawValue)")
-                Button { store.findMore() } label: { Image(systemName: "magnifyingglass") }
-                    .help("Find more jobs: searches Himalayas, Remotive, Jobicy and RemoteOK for new remote US roles, plus creative work, and scores them. Takes a few minutes.")
+                Button { store.findMore() } label: { Label("New jobs", systemImage: "arrow.clockwise").labelStyle(.titleAndIcon).fixedSize() }
+                    .help("Searches the job boards for new jobs and puts them at the top of your list. With your AI on, it also scores them, which takes a few minutes.")
                     .disabled(store.busy)
-                Button { store.refresh() } label: { Image(systemName: "arrow.clockwise") }.help("Pick up new jobs and update the posted dates").disabled(store.busy)
                 Button { showSetup = true } label: { Image(systemName: "person.crop.circle") }.help("Set up: your details, work history, goals and form answers")
                 Button { showAI = true } label: { Image(systemName: "brain") }.help("AI settings: connect your own AI")
                 Button { showPrivacy = true } label: {
@@ -776,7 +780,7 @@ struct ContentView: View {
                 LazyVStack(spacing: 12) {
                     let shown = tab == 0 ? toApply : sent
                     if sort == .creative && !shown.contains(where: { !($0.creative ?? "").isEmpty }) {
-                        Text("No creative jobs saved yet. Press the magnifying glass (Find more jobs): it now also searches video, film, audio, photo, design, DJ/VJ, AI creative and creative direction work.")
+                        Text("No creative jobs saved yet. Press New jobs at the top: it also searches video, film, audio, photo, design, DJ/VJ, AI creative and creative direction work.")
                             .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     if !industryFilter.isEmpty {
@@ -811,7 +815,7 @@ struct ContentView: View {
                         ForEach(already, id: \.card.id) { AppliedRow(card: $0.card, entry: $0.entry, store: store) }
                     }
                     if shown.isEmpty, tab == 1 || already.isEmpty {
-                        Text(tab == 0 ? "No jobs yet. Press the magnifying glass at the top to find some." : "Nothing sent yet. Press \"Mark sent\" on a card after you submit.")
+                        Text(tab == 0 ? "No jobs yet. Press New jobs at the top to find some." : "Nothing sent yet. Press \"Mark sent\" on a card after you submit.")
                             .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 30)
                     }
                 }
